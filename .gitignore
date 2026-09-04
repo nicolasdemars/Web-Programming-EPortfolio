@@ -1,0 +1,35 @@
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local Python environments
+.venv/
+venv/
+.conda/
+
+# Coverage output
+.coverage
+htmlcov/
+
+# Local runtime data and secrets
+*.db
+*.sqlite
+*.sqlite3
+*-journal
+*-shm
+*-wal
+.env
+.env.*
+!.env.example
+
+# Editor and operating-system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local Codex logs can contain conversation context
+.codex-log/
