@@ -184,6 +184,24 @@ button:hover {
     background: #fff2f2;
 }
 
+.draft-status {
+    color: #5f6b76;
+    font-size: 14px;
+}
+
+.experience {
+    margin-bottom: 18px;
+}
+
+.experience h4,
+.experience p {
+    margin-bottom: 4px;
+}
+
+.date-range {
+    color: #5f6b76;
+}
+
 .auth-link {
     margin: 18px 0 0;
     color: #5f6b76;

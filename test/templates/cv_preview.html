@@ -1,4 +1,5 @@
 <article class="cv-card">
+    {% if not is_saved %}<p class="draft-status">Apercu du brouillon — non enregistre</p>{% endif %}
     <header class="cv-header">
         <div>
             <h2>{{ cv.prenom }} {{ cv.nom }}</h2>
@@ -19,11 +20,18 @@
 
     <section>
         <h3>Experiences professionnelles</h3>
-        <ul>
-            {% for experience in cv.experiences %}
-                <li>{{ experience }}</li>
+        {% for experience in cv.experiences.entries %}
+            <article class="experience">
+                <h4>{{ experience.role }}{% if experience.organization %} — {{ experience.organization }}{% endif %}</h4>
+                {% if experience.location %}<p>{{ experience.location }}</p>{% endif %}
+                {% if experience.start or experience.end %}<p class="date-range">{{ experience.start.year if experience.start else "" }}{% if experience.start and experience.start.month %}-{{ experience.start.month }}{% endif %} — {{ experience.end.year if experience.end else "" }}{% if experience.end and experience.end.month %}-{{ experience.end.month }}{% endif %}</p>{% endif %}
+                <ul>
+                    {% for highlight in experience.highlights %}<li>{{ highlight }}</li>{% endfor %}
+                </ul>
+            </article>
+            {% else %}
+                <p>Aucune experience professionnelle.</p>
             {% endfor %}
-        </ul>
     </section>
 
     <section>

@@ -1,0 +1,3 @@
+# Preserve legacy CV entries without inference
+
+Existing free-form Professional Experience and Education Entry text must be preserved as identifiable Legacy Entries that remain visible, editable, and removable. The system will not parse the text or invent values for the structured fields, because an automatic conversion cannot reliably distinguish roles, organizations, institutions, dates, and descriptions and could silently corrupt a person's CV. Conversion is an explicit, atomic action that retains the entry's identity and position: it starts with empty structured fields, and any cancellation or validation failure leaves the Legacy Entry intact. Only a successfully saved conversion removes the original free-form text, preventing two competing sources of truth.
