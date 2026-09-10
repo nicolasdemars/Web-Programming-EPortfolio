@@ -32,7 +32,10 @@ class CV(Base):
     titre = Column(String(180), default="")
 
     resume = Column(Text, default="[]")
-    experiences = Column(Text, default="[]")
+    experiences = Column(
+        Text,
+        default='{"schema_version": 2, "entries": []}',
+    )
     formations = Column(Text, default="[]")
     competences = Column(Text, default="[]")
     langues = Column(Text, default="[]")

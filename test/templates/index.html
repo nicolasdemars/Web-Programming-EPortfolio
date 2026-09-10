@@ -8,7 +8,7 @@
     <script src="https://unpkg.com/htmx.org@1.9.12"></script>
     <script src="/static/script.js" defer></script>
 </head>
-<body>
+<body data-has-saved-cv="{{ 'true' if has_cv else 'false' }}">
     <header class="topbar">
         <div>
             <strong>Constructeur de CV</strong>
@@ -29,9 +29,7 @@
             <form
                 id="cv-form"
                 class="cv-form"
-                hx-post="/generate-cv"
-                hx-target="#cv-preview"
-                hx-swap="innerHTML"
+                novalidate
             >
                 <div class="form-grid">
                     <label>
@@ -81,15 +79,22 @@
 
                 <div class="repeatable-group" id="experiences-group">
                     <div class="field-title">
-                        <span>Experiences professionnelles</span>
-                        <button type="button" class="add-field" data-target="experiences-group">Ajouter</button>
+                        <span>Experience professionnelle structuree</span>
                     </div>
-                    {% for item in cv.experiences %}
-                        <label>
-                            <span class="sr-only">Experience professionnelle</span>
-                            <textarea name="experiences" rows="3" {% if loop.first %}required{% endif %}>{{ item }}</textarea>
-                        </label>
-                    {% endfor %}
+                    {% set experience = cv.experiences.entries[0] if cv.experiences.entries else none %}
+                    <input type="hidden" id="experience-id" name="experience_id" value="{{ experience.id if experience else '' }}">
+                    <label>Role <input type="text" name="experience_role" value="{{ experience.role if experience else '' }}" required></label>
+                    <label>Organisation <input type="text" name="experience_organization" value="{{ experience.organization if experience and experience.organization else '' }}"></label>
+                    <label>Lieu <input type="text" name="experience_location" value="{{ experience.location if experience and experience.location else '' }}"></label>
+                    <div class="form-grid">
+                        <label>Debut (annee) <input type="number" name="experience_start_year" value="{{ experience.start.year if experience and experience.start else '' }}" min="1" max="9999"></label>
+                        <label>Debut (mois) <input type="number" name="experience_start_month" value="{{ experience.start.month if experience and experience.start and experience.start.month else '' }}" min="1" max="12"></label>
+                        <label>Fin (annee) <input type="number" name="experience_end_year" value="{{ experience.end.year if experience and experience.end else '' }}" min="1" max="9999"></label>
+                        <label>Fin (mois) <input type="number" name="experience_end_month" value="{{ experience.end.month if experience and experience.end and experience.end.month else '' }}" min="1" max="12"></label>
+                    </div>
+                    <label>Points forts (un par ligne)
+                        <textarea name="experience_highlights" rows="4">{{ experience.highlights | join('\n') if experience else '' }}</textarea>
+                    </label>
                 </div>
 
                 <div class="repeatable-group" id="formations-group">
@@ -132,9 +137,11 @@
                 </div>
 
                 <div class="form-actions">
-                    <button type="submit">Enregistrer et previsualiser</button>
-                    <button type="button" id="print-cv" class="button-secondary">Exporter mon CV</button>
+                    <button type="button" id="save-cv">Enregistrer</button>
+                    <button type="button" id="print-cv" class="button-secondary" disabled>Exporter mon CV</button>
                 </div>
+                <p id="draft-status" class="draft-status" aria-live="polite">CV enregistre.</p>
+                <div id="draft-errors" class="error-message" hidden></div>
             </form>
         </section>
 

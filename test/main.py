@@ -1,7 +1,9 @@
 import json
+from pathlib import Path
+from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Request, status
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
@@ -15,6 +17,7 @@ from auth import (
     verify_password,
 )
 from database import create_database, get_db
+from cv_contract import CVDraft, ExperienceEnvelope
 from models import CV, User
 
 
@@ -25,8 +28,9 @@ app.add_middleware(
 )
 
 # Dossiers utilises par FastAPI pour trouver les fichiers du projet.
-app.mount("/static", StaticFiles(directory="static"), name="static")
-templates = Jinja2Templates(directory="templates")
+PROJECT_DIR = Path(__file__).parent
+app.mount("/static", StaticFiles(directory=PROJECT_DIR / "static"), name="static")
+templates = Jinja2Templates(directory=PROJECT_DIR / "templates")
 
 
 @app.on_event("startup")
@@ -46,6 +50,7 @@ def home(request: Request, db: Session = Depends(get_db)):
     cv = cv_record_to_dict(cv_record, default_email=user.email)
 
     return templates.TemplateResponse(
+        request,
         "index.html",
         {
             "request": request,
@@ -63,6 +68,7 @@ def register_page(request: Request, db: Session = Depends(get_db)):
         return RedirectResponse("/", status_code=status.HTTP_303_SEE_OTHER)
 
     return templates.TemplateResponse(
+        request,
         "register.html",
         {"request": request, "error": None, "email": ""},
     )
@@ -108,6 +114,7 @@ def login_page(request: Request, db: Session = Depends(get_db)):
         return RedirectResponse("/", status_code=status.HTTP_303_SEE_OTHER)
 
     return templates.TemplateResponse(
+        request,
         "login.html",
         {"request": request, "error": None, "email": ""},
     )
@@ -140,9 +147,73 @@ def logout(request: Request):
     return RedirectResponse("/login", status_code=status.HTTP_303_SEE_OTHER)
 
 
+@app.post("/preview-cv", response_class=HTMLResponse)
+async def preview_cv(request: Request, db: Session = Depends(get_db)):
+    """Validate and render the current Draft without persisting it."""
+    user = get_current_user(request, db)
+    if user is None:
+        return JSONResponse({"error": "authentication_required"}, status_code=401)
+
+    try:
+        cv = CVDraft.model_validate(await request.json())
+    except ValueError as error:
+        return JSONResponse(
+            {"error": "invalid_draft", "details": validation_details(error)},
+            status_code=422,
+        )
+
+    return templates.TemplateResponse(
+        request,
+        "cv_preview.html",
+        {"request": request, "cv": cv.model_dump(mode="json"), "is_saved": False},
+    )
+
+
+@app.post("/save-cv", response_class=HTMLResponse)
+async def save_cv(request: Request, db: Session = Depends(get_db)):
+    """Validate and atomically persist the current Draft."""
+    user = get_current_user(request, db)
+    if user is None:
+        return JSONResponse({"error": "authentication_required"}, status_code=401)
+
+    try:
+        cv = CVDraft.model_validate(await request.json())
+        save_user_cv(db, user, cv.model_dump(mode="json"))
+    except ValueError as error:
+        db.rollback()
+        return JSONResponse(
+            {"error": "invalid_draft", "details": validation_details(error)},
+            status_code=422,
+        )
+
+    return templates.TemplateResponse(
+        request,
+        "cv_preview.html",
+        {"request": request, "cv": cv.model_dump(mode="json"), "is_saved": True},
+    )
+
+
+@app.get("/export-cv", response_class=HTMLResponse)
+def export_cv(request: Request, db: Session = Depends(get_db)):
+    """Render only the persisted CV for printing/export."""
+    user = get_current_user(request, db)
+    if user is None:
+        return JSONResponse({"error": "authentication_required"}, status_code=401)
+
+    cv_record = db.query(CV).filter(CV.user_id == user.id).first()
+    if cv_record is None:
+        return HTMLResponse("No saved CV", status_code=404)
+
+    return templates.TemplateResponse(
+        request,
+        "cv_preview.html",
+        {"request": request, "cv": cv_record_to_dict(cv_record), "is_saved": True},
+    )
+
+
 @app.post("/generate-cv", response_class=HTMLResponse)
 async def generate_cv(request: Request, db: Session = Depends(get_db)):
-    """Sauvegarde le CV puis retourne seulement son HTML pour HTMX."""
+    """Compatibility endpoint for the former form workflow."""
     user = get_current_user(request, db)
     if user is None:
         return HTMLResponse(
@@ -150,31 +221,43 @@ async def generate_cv(request: Request, db: Session = Depends(get_db)):
             status_code=status.HTTP_401_UNAUTHORIZED,
         )
 
-    cv = await form_to_cv_dict(request)
-    save_user_cv(db, user, cv)
-
-    return templates.TemplateResponse(
-        "cv_preview.html",
+    form = await request.form()
+    cv = form_to_cv_dict(form)
+    cv["experiences"] = {"schema_version": 2, "entries": []}
+    cv["experiences"]["entries"] = [
         {
-            "request": request,
-            "cv": cv,
-        },
+            "id": str(uuid4()),
+            "kind": "structured",
+            "role": experience,
+            "organization": None,
+            "location": None,
+            "start": None,
+            "end": None,
+            "highlights": [],
+        }
+        for experience in cv.pop("experience_text")
+    ]
+    validated = CVDraft.model_validate(cv)
+    save_user_cv(db, user, validated.model_dump(mode="json"))
+    return templates.TemplateResponse(
+        request,
+        "cv_preview.html",
+        {"request": request, "cv": validated.model_dump(mode="json"), "is_saved": True},
     )
 
 
 def auth_template(request: Request, template_name: str, error: str, email: str):
     """Reaffiche un formulaire d'authentification avec un message d'erreur."""
     return templates.TemplateResponse(
+        request,
         template_name,
         {"request": request, "error": error, "email": email},
         status_code=status.HTTP_400_BAD_REQUEST,
     )
 
 
-async def form_to_cv_dict(request: Request) -> dict:
+def form_to_cv_dict(form) -> dict:
     """Convertit les donnees du formulaire HTML en dictionnaire Python."""
-    form = await request.form()
-
     return {
         "nom": form.get("nom", "").strip(),
         "prenom": form.get("prenom", "").strip(),
@@ -182,7 +265,7 @@ async def form_to_cv_dict(request: Request) -> dict:
         "telephone": form.get("telephone", "").strip(),
         "titre": form.get("titre", "").strip(),
         "resume": clean_items(form.getlist("resume")),
-        "experiences": clean_items(form.getlist("experiences")),
+        "experience_text": clean_items(form.getlist("experiences")),
         "formations": clean_items(form.getlist("formations")),
         "competences": clean_items(form.getlist("competences")),
         "langues": clean_items(form.getlist("langues")),
@@ -202,7 +285,7 @@ def save_user_cv(db: Session, user: User, cv_data: dict):
     cv_record.telephone = cv_data["telephone"]
     cv_record.titre = cv_data["titre"]
     cv_record.resume = json.dumps(cv_data["resume"])
-    cv_record.experiences = json.dumps(cv_data["experiences"])
+    cv_record.experiences = json.dumps(cv_data["experiences"], separators=(",", ":"))
     cv_record.formations = json.dumps(cv_data["formations"])
     cv_record.competences = json.dumps(cv_data["competences"])
     cv_record.langues = json.dumps(cv_data["langues"])
@@ -220,7 +303,7 @@ def cv_record_to_dict(cv_record: CV | None, default_email: str = "") -> dict:
             "telephone": "",
             "titre": "",
             "resume": [""],
-            "experiences": [""],
+            "experiences": {"schema_version": 2, "entries": []},
             "formations": [""],
             "competences": [""],
             "langues": [""],
@@ -233,7 +316,7 @@ def cv_record_to_dict(cv_record: CV | None, default_email: str = "") -> dict:
         "telephone": cv_record.telephone or "",
         "titre": cv_record.titre or "",
         "resume": load_list(cv_record.resume),
-        "experiences": load_list(cv_record.experiences),
+        "experiences": load_experience_envelope(cv_record.experiences),
         "formations": load_list(cv_record.formations),
         "competences": load_list(cv_record.competences),
         "langues": load_list(cv_record.langues),
@@ -256,6 +339,29 @@ def load_list(value: str | None) -> list[str]:
     return items
 
 
+def load_experience_envelope(value: str | None) -> dict:
+    if not value:
+        return {"schema_version": 2, "entries": []}
+    try:
+        envelope = ExperienceEnvelope.model_validate_json(value)
+    except ValueError:
+        return {"schema_version": 2, "entries": []}
+    return envelope.model_dump(mode="json")
+
+
 def clean_items(items: list[str]) -> list[str]:
     """Supprime les champs vides avant d'afficher le CV."""
     return [item.strip() for item in items if item.strip()]
+
+
+def validation_details(error: ValueError) -> list[dict]:
+    if hasattr(error, "errors"):
+        return [
+            {
+                "loc": list(detail["loc"]),
+                "msg": detail["msg"],
+                "type": detail.get("type", "value_error"),
+            }
+            for detail in error.errors()
+        ]
+    return [{"loc": ["body"], "msg": "invalid JSON payload"}]
